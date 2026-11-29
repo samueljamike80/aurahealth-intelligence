@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Data outputs (raw data is tracked only if explicitly added; processed never)
+datasets/processed/*
+!datasets/processed/.gitkeep
+*.parquet
+
+# Next.js frontend (Phase 5+)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local secrets — never commit
+.env
+.env.*
+*.pem
+*.key
+secrets.json
+credentials.json
+.streamlit/secrets.toml
+
+# Streamlit cache
+.streamlit/cache/
+*.streamlit_cache/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
