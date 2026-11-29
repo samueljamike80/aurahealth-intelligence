@@ -121,7 +121,7 @@ with tab3:
 # ---------- 4. AI ASSISTANT ----------
 with tab4:
     st.subheader(":material/chat: Ask about the dashboard")
-    st.caption("Powered by Gemini 2.5 Flash")
+    st.caption("Powered by Gemini 3.5 Flash-Lite")
 
     def get_api_key() -> str | None:
         try:
@@ -185,7 +185,7 @@ with tab4:
                             f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['text']}"
                             for m in st.session_state.gemini_history[-8:])
                         resp = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                            model="gemini-3.5-flash-lite",
                             contents=f"{ctx}\n\nConversation so far:\n{convo}\n\n"
                                      f"Answer the last user question from the context above.")
                         answer = (resp.text or "").strip() or "(empty response)"
@@ -201,7 +201,7 @@ with tab4:
                             st.error(":material/key_off: Gemini API key rejected. "
                                      "Check the key in Streamlit secrets.")
                         elif "not found" in msg.lower() or "404" in msg:
-                            st.error(":material/search_off: Model `gemini-2.5-flash` not available "
+                            st.error(":material/search_off: Model `gemini-3.5-flash-lite` not available "
                                      "for this key — enable it in Google AI Studio.")
                         else:
                             st.error(f":material/cloud_off: Gemini request failed ({type(e).__name__}). "
