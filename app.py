@@ -1,5 +1,6 @@
 """AURAHEALTH INTELLIGENCE — hackathon MVP dashboard."""
-import requests
+import os
+
 import streamlit as st
 import plotly.express as px
 
@@ -120,34 +121,88 @@ with tab3:
 # ---------- 4. AI ASSISTANT ----------
 with tab4:
     st.subheader(":material/chat: Ask about the dashboard")
-    st.caption("Ollama Gemma 3 4B — optional")
-    try:
-        tags = requests.get("http://localhost:11434/api/tags", timeout=3).json()
-        models = [m["name"] for m in tags.get("models", [])]
-        st.success(f":material/check_circle: Ollama connected. Models: {', '.join(models) or 'none'}")
-        ollama_ok = True
-    except Exception:
-        st.info(":material/info: Ollama not reachable at localhost:11434 — dashboard still works; "
-                "start Ollama (`ollama serve`) with Gemma 3 4B to enable this tab.")
-        ollama_ok, models = False, []
-    q = st.text_area(":material/edit: Your question", "Which regions are under most pressure and why?")
-    if st.button("Ask", icon=":material/send:", disabled=not ollama_ok) and ollama_ok:
-        pt2, _ = pressure_table(f, tables["workforce"])
-        top3 = pt2.head(3)[["system_name", "country_name",
-                            "pressure_score"]].to_string(index=False)
-        ctx = (f"Synthetic demo data. {f.system_id.nunique()} regions, "
-               f"{f.country_name.nunique()} countries. Avg ICU {f.icu_occupancy_pct.mean():.1f}%, "
-               f"avg elective wait {f.elective_wait_weeks.mean():.1f} wks. "
-               f"Top-pressure regions:\n{top3}")
-        model = next((m for m in models if "gemma" in m.lower()), "gemma3:4b")
+    st.caption("Powered by Gemini 2.5 Flash")
+
+    def get_api_key() -> str | None:
         try:
-            with st.spinner("Thinking…"):
-                r = requests.post("http://localhost:11434/api/generate", timeout=180,
-                                  json={"model": model, "stream": False,
-                                        "prompt": f"You are a healthcare analytics assistant. "
-                                                  f"All data is synthetic/simulated — say so. Context: {ctx}\n"
-                                                  f"Question: {q}"})
-                r.raise_for_status()
-                st.write(r.json().get("response", "(empty response)"))
+            key = st.secrets.get("GEMINI_API_KEY")
+            if key:
+                return key
+        except Exception:
+            pass
+        return os.environ.get("GEMINI_API_KEY") or None
+
+    api_key = get_api_key()
+    if not api_key:
+        st.error(":material/key_off: Gemini API key not configured. Add `GEMINI_API_KEY` "
+                 "to Streamlit secrets (Cloud: App settings → Secrets) or set the "
+                 "`GEMINI_API_KEY` environment variable locally. All other tabs work normally.")
+    else:
+        try:
+            from google import genai
+            client = genai.Client(api_key=api_key)
+            gemini_ok, gemini_err = True, ""
         except Exception as e:
-            st.error(f"Ollama request failed: {e}")
+            client, gemini_ok, gemini_err = None, False, str(e)
+            st.error(f":material/cloud_off: Could not initialise Gemini client: {e}")
+
+    if api_key and gemini_ok:
+        pt2, latest2 = pressure_table(f, tables["workforce"])
+        top5 = pt2.head(5)[["system_name", "country_name", "pressure_score",
+                            "vacancy_rate_pct", "burnout_index",
+                            "icu_occupancy_pct"]].to_string(index=False)
+        ctx = (
+            "You are a healthcare analytics assistant for the AuraHealth Intelligence "
+            "dashboard. All performance & workforce measurements are SYNTHETIC/SIMULATED "
+            "demonstration data — always say so, never present them as real national statistics. "
+            "Answer ONLY from the context below; do not invent statistics.\n\n"
+            f"Scope: {f.system_id.nunique()} regions, {f.country_name.nunique()} countries "
+            f"({', '.join(sorted(f.country_name.unique()))}). Latest quarter: date_id {latest2}.\n"
+            f"Averages — ICU occupancy {f.icu_occupancy_pct.mean():.1f}%, "
+            f"beds/1,000 {f.beds_per_1000.mean():.2f}, "
+            f"ED 4-hr {f.ed_4hr_pct.mean():.1f}%, "
+            f"elective wait {f.elective_wait_weeks.mean():.1f} wks, "
+            f"vacancy {f.vacancy_rate_pct.mean() if 'vacancy_rate_pct' in f else float('nan'):.1f}%, "
+            f"burnout {f.burnout_index.mean() if 'burnout_index' in f else float('nan'):.1f}.\n"
+            f"Top-5 pressure regions (score 0–100):\n{top5}"
+        )
+
+        if "gemini_history" not in st.session_state:
+            st.session_state.gemini_history = []  # [{role, text}]
+        for msg in st.session_state.gemini_history:
+            with st.chat_message(msg["role"]):
+                st.write(msg["text"])
+
+        q = st.chat_input("Ask about the dashboard findings…")
+        if q:
+            st.session_state.gemini_history.append({"role": "user", "text": q})
+            with st.chat_message("user"):
+                st.write(q)
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking…"):
+                    try:
+                        convo = "\n".join(
+                            f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['text']}"
+                            for m in st.session_state.gemini_history[-8:])
+                        resp = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=f"{ctx}\n\nConversation so far:\n{convo}\n\n"
+                                     f"Answer the last user question from the context above.")
+                        answer = (resp.text or "").strip() or "(empty response)"
+                        st.write(answer)
+                        st.session_state.gemini_history.append(
+                            {"role": "assistant", "text": answer})
+                    except Exception as e:
+                        msg = str(e)
+                        if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
+                            st.error(":material/timer: Gemini quota / rate limit reached. "
+                                     "Please wait a minute and try again.")
+                        elif "API_KEY_INVALID" in msg or "API key" in msg or "401" in msg or "403" in msg:
+                            st.error(":material/key_off: Gemini API key rejected. "
+                                     "Check the key in Streamlit secrets.")
+                        elif "not found" in msg.lower() or "404" in msg:
+                            st.error(":material/search_off: Model `gemini-2.5-flash` not available "
+                                     "for this key — enable it in Google AI Studio.")
+                        else:
+                            st.error(f":material/cloud_off: Gemini request failed ({type(e).__name__}). "
+                                     "Check your connection and try again.")
